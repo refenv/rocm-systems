@@ -6,7 +6,8 @@ Package the rocjitsu vfio-user server as rocjitsu-host, for the hosts
 Built with clang, since libvfio-user's headers use C11 _Static_assert, which
 g++ rejects in the C++ that includes them; rocjitsu links libvfio-user and
 json-c statically, so everything else the binaries link must come from the
-archive, and becomes the package's Depends.
+archive, and becomes the package's Depends. The vfio-user host unit tests
+run against the same build before it is packaged.
 
 The deb is <version>+refenv<n> for a release, or <version>+refenv0~g<commit>
 for a build of the branch, with 'refenv.n' as <n> and <version> as
@@ -54,7 +55,9 @@ def main(args, cijoe):
     err, _ = cijoe.run(
         "build=$(mktemp -d) && echo $build > /tmp/rj-host-build && "
         f"CC=clang CXX=clang++ cmake -S {RJ} -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "
-        "-DROCJITSU_ENABLE_VFIO=ON && cmake --build $build --target rocjitsu_bin rj_ip_discovery",
+        "-DROCJITSU_ENABLE_VFIO=ON && "
+        "cmake --build $build --target rocjitsu_bin rj_ip_discovery vfio_host_unit_tests && "
+        "$build/tests/vfio_host_unit_tests",
         cwd=src,
     )
     if err:

@@ -2,11 +2,11 @@
 doc: |
   Build and check rocjitsu-host and rocjitsu-guest-firmware
 
-  Runs on the release the hosts run, Ubuntu 26.04. Builds the vfio-user server
-  and packages it as rocjitsu-host, builds the guest's firmware and amdgpu
-  options from that package as rocjitsu-guest-firmware, runs the firmware
-  builder's tests, then installs both and checks what the host and the guest
-  rely on.
+  Runs on the release the hosts run, Ubuntu 26.04. Builds the vfio-user server,
+  runs the vfio-user host unit tests against that build and packages it as
+  rocjitsu-host, builds the guest's firmware and amdgpu options from that
+  package as rocjitsu-guest-firmware, runs the firmware builder's tests, then
+  installs both and checks what the host and the guest rely on.
 
 steps:
 - name: deps
