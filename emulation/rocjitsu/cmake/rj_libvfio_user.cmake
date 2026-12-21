@@ -61,9 +61,11 @@ set(DISABLE_WERROR ON CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     libvfio-user
-    GIT_REPOSITORY https://github.com/nutanix/libvfio-user.git
-    # Upstream #885 preserves upper address bits of small 64-bit BARs.
-    GIT_TAG 5b9c7220647e45a0bbfc2a22bef05bbfd56e5742
+    GIT_REPOSITORY https://github.com/refenv/libvfio-user.git
+    # refenv/v0.0.1-1: upstream 5b9c722 ("pci: preserve upper address bits of
+    # small 64-bit BARs") with a DMA unmap that removes every region in its
+    # range, and VFU_SGL_POSTED for a write without a reply.
+    GIT_TAG dfeb2ac651419b527a3716391fc5570e7a474730
 )
 
 # json-c reads two variables that belong to the enclosing project:

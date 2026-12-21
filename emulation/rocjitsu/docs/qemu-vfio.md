@@ -87,7 +87,8 @@ requester maps another GPU's PCI BAR. The VFIO host decodes that IOVA against
 the live 64-bit BAR registers of the other functions in the same server-local
 node. It accepts only one unambiguous, fully covered BAR0 mapping backed by a
 sealed, stable-size memfd. The map is bound to both live transport sessions;
-exact UNMAP, BAR reprogramming, reset, and disconnect revoke it. A stale peer
+an UNMAP whose range covers it, BAR reprogramming, reset, and disconnect
+revoke it. A stale peer
 IOVA is denied rather than reinterpreted as ordinary guest RAM. GPU peer
 effects cross the modeled local fabric. Ordinary guest RAM uses its usual
 descriptor-backed VFIO-user DMA map and never routes through the GPU fabric.
