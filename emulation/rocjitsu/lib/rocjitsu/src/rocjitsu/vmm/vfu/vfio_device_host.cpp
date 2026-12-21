@@ -301,10 +301,14 @@ void dma_register_trampoline(vfu_ctx_t *ctx, vfu_dma_info_t *info) {
   const simdojo::DmaRegion region = to_dma_region(*info);
   // Telling the device about a window it could never read would leave it holding
   // a mapping every access fails against. The request itself still succeeds --
-  // the protocol offers no way to refuse one window -- so the window is counted
-  // and dropped here rather than handed on.
+  // the protocol offers no way to refuse one window -- so a window that is
+  // neither a peer map nor a posted window is counted and dropped here rather
+  // than handed on.
   if (!is_mmap_backed(*info)) {
     if (host_of(ctx).register_standard_peer_map(region)) {
+      return;
+    }
+    if ((info->prot & PROT_WRITE) != 0 && host_of(ctx).record_posted_window(region)) {
       return;
     }
     host_of(ctx).note_unreachable_region(region);
@@ -321,6 +325,7 @@ void dma_register_trampoline(vfu_ctx_t *ctx, vfu_dma_info_t *info) {
 void dma_unregister_trampoline(vfu_ctx_t *ctx, vfu_dma_info_t *info) {
   if (!is_mmap_backed(*info)) {
     host_of(ctx).unregister_standard_peer_map(to_dma_region(*info));
+    host_of(ctx).forget_posted_window(to_dma_region(*info));
     return;
   }
   const simdojo::DmaRegion region = to_dma_region(*info);
@@ -993,6 +998,8 @@ VfioDeviceHost::ServeResult VfioDeviceHost::run(std::stop_token stop_token) {
         declined_bytes_ = 0;
         warned_faulted_access_ = false;
         faulted_accesses_ = 0;
+        announced_posted_window_ = false;
+        posted_writes_ = 0;
       }
       {
         const std::lock_guard lock(vfu_mutex_);
@@ -1008,6 +1015,7 @@ VfioDeviceHost::ServeResult VfioDeviceHost::run(std::stop_token stop_token) {
     uint64_t declined_regions = 0;
     uint64_t declined_bytes = 0;
     uint64_t faulted_accesses = 0;
+    uint64_t posted_writes = 0;
     std::optional<simdojo::ResetKind> reset;
     std::shared_ptr<simdojo::PciTransportSession> closing_session;
     {
@@ -1081,6 +1089,7 @@ VfioDeviceHost::ServeResult VfioDeviceHost::run(std::stop_token stop_token) {
       declined_regions = declined_regions_;
       declined_bytes = declined_bytes_;
       faulted_accesses = faulted_accesses_;
+      posted_writes = posted_writes_;
     }
 
     if (reset.has_value() && !disconnected) {
@@ -1105,6 +1114,11 @@ VfioDeviceHost::ServeResult VfioDeviceHost::run(std::stop_token stop_token) {
         util::Logger::warn(
             std::format("{}{} device access(es) to guest memory faulted during that connection",
                         report_prefix(), faulted_accesses));
+      }
+      if (posted_writes != 0) {
+        util::Logger::info(std::format(
+            "{}{} device write(s) went to the client as posted DMA writes during that connection",
+            report_prefix(), posted_writes));
       }
       if (stop_after_disconnect) {
         util::Logger::warn("vfu: client disconnected; this device shares memory by descriptor, "
@@ -1137,6 +1151,59 @@ void VfioDeviceHost::note_unreachable_region(const simdojo::DmaRegion &region) {
       std::format("{}ignoring the guest window at {:#x}+{} and any others like it: no usable "
                   "shared mapping or peer route, and a count follows when the client disconnects",
                   report_prefix(), region.guest_phys, region.length));
+}
+
+bool VfioDeviceHost::record_posted_window(const simdojo::DmaRegion &region) {
+  if (target_grants_ != nullptr) {
+    return false;
+  }
+  const std::lock_guard lock(state_mutex_);
+  posted_windows_[region.guest_phys] = region.length;
+  if (!announced_posted_window_) {
+    announced_posted_window_ = true;
+    // A warning, because guest RAM shared without a descriptor lands here too,
+    // where it used to be declined with a warning.
+    util::Logger::warn(std::format(
+        "{}the guest window at {:#x}+{} and any others like it have no shared mapping: device "
+        "writes to them go to the client as posted DMA writes, and reads of them fault",
+        report_prefix(), region.guest_phys, region.length));
+  }
+  return true;
+}
+
+void VfioDeviceHost::forget_posted_window(const simdojo::DmaRegion &region) {
+  const std::lock_guard lock(state_mutex_);
+  const auto at = posted_windows_.find(region.guest_phys);
+  if (at != posted_windows_.end() && at->second == region.length) {
+    posted_windows_.erase(at);
+  }
+}
+
+bool VfioDeviceHost::posted_window_covers_locked(uint64_t guest_phys, std::size_t length) const {
+  auto at = posted_windows_.upper_bound(guest_phys);
+  if (at == posted_windows_.begin()) {
+    return false;
+  }
+  --at;
+  const uint64_t offset = guest_phys - at->first;
+  return offset < at->second && length <= at->second - offset;
+}
+
+simdojo::DmaAccessOutcome VfioDeviceHost::post_write_locked(uint64_t guest_phys, void *data,
+                                                            std::size_t length) {
+  const std::size_t sg_entry_size = dma_sg_size();
+  const auto sgl = std::unique_ptr<std::byte[]>(new (std::nothrow) std::byte[sg_entry_size]{});
+  if (sgl == nullptr) {
+    return simdojo::DmaAccessOutcome::Faulted;
+  }
+  auto *sg = reinterpret_cast<dma_sg_t *>(sgl.get());
+  if (vfu_addr_to_sgl(ctx_, reinterpret_cast<vfu_dma_addr_t>(guest_phys), length, sg, 1,
+                      PROT_WRITE) != 1 ||
+      vfu_sgl_write(ctx_, sg, 1, data, VFU_SGL_POSTED) != 0) {
+    return simdojo::DmaAccessOutcome::Faulted;
+  }
+  ++posted_writes_;
+  return simdojo::DmaAccessOutcome::Complete;
 }
 
 void VfioDeviceHost::note_faulted_access(uint64_t guest_phys, std::size_t length,
@@ -1183,6 +1250,7 @@ void VfioDeviceHost::forget_guest_region(const simdojo::DmaRegion &region) {
 void VfioDeviceHost::clear_guest_regions_locked() {
   const auto gate = exclude_mapped_copies();
   guest_regions_.clear();
+  posted_windows_.clear();
 }
 
 std::optional<util::ObservableSharedMutex::ExclusiveGuard> VfioDeviceHost::exclude_mapped_copies() {
@@ -1260,7 +1328,9 @@ simdojo::DmaAccessOutcome VfioDeviceHost::write_outcome(uint64_t guest_phys,
   }
   // DmaEngine::write() promises the bytes are guest-visible on return, and that
   // writes become visible in the order they return. The copy above lands in
-  // memory the guest has mapped, so completeness is already met; this is what
+  // memory the guest has mapped, so completeness is already met. A write to a
+  // posted window is the exception: it is complete once sent, and the client
+  // applies it later, as @ref post_write_locked documents. The fence is what
   // makes the ORDER hold, and it belongs here because this is the code that owns
   // the transfer -- a caller cannot order stores on its behalf.
   std::atomic_thread_fence(std::memory_order_release);
@@ -1308,6 +1378,14 @@ simdojo::DmaAccessOutcome VfioDeviceHost::with_atomic_word(uint64_t guest_phys, 
       }
       return DmaAccessOutcome::Complete;
     }
+  }
+
+  // An aligned store is one posted write, as on PCIe; anything that returns a
+  // value needs a reply, which a posted window cannot give.
+  if (access == DmaAccess::Write && posted_window_covers_locked(guest_phys, width)) {
+    alignas(uint64_t) std::array<std::byte, sizeof(uint64_t)> word{};
+    (void)effect(word.data(), /*peer=*/false);
+    return post_write_locked(guest_phys, word.data(), width);
   }
 
   if (guest_regions_.reaches_uncovered(guest_phys, width)) {
@@ -1404,6 +1482,12 @@ simdojo::DmaAccessOutcome VfioDeviceHost::copy_guest_memory(uint64_t guest_phys,
   const std::lock_guard state_lock(state_mutex_);
   if (ctx_ == nullptr || !attached_ || quiescing_) {
     return simdojo::DmaAccessOutcome::Unavailable;
+  }
+
+  // A write wholly inside a posted window goes to the client, which routes it
+  // the way a switch routes a posted write to a peer.
+  if (to_guest && posted_window_covers_locked(guest_phys, length)) {
+    return post_write_locked(guest_phys, data, length);
   }
 
   // The library would build an address for every byte of a window, mapped or

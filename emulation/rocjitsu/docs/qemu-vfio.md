@@ -93,6 +93,13 @@ IOVA is denied rather than reinterpreted as ordinary guest RAM. GPU peer
 effects cross the modeled local fabric. Ordinary guest RAM uses its usual
 descriptor-backed VFIO-user DMA map and never routes through the GPU fabric.
 
+A standalone host, one that serves a single GPU without target grants, has no
+peer BAR to decode. There a writable window that libvfio-user did not map,
+shared without a descriptor or as a descriptor for file I/O, is a posted
+window: a device store wholly inside it is sent to the client as a
+`VFIO_USER_DMA_WRITE` with the No_reply bit, and a read, an atomic load or a
+compare-exchange of it faults.
+
 An endpoint with shared VRAM advertises 32-bit and 64-bit AtomicOp completion
 when every other local GPU has a unique functional Infinity Fabric route to
 it. For each aligned atomic, the server checks the live route, the target
@@ -232,9 +239,10 @@ the four-guest same-host RCCL exit gate below. The
 - Optional access to `/dev/kvm`. The launcher falls back to TCG.
 
 If you set `FETCHCONTENT_SOURCE_DIR_LIBVFIO-USER`, use the revision pinned in
-`cmake/rj_libvfio_user.cmake` or a checkout that preserves the upper address
-bits of sub-4-GiB 64-bit BARs, because this override bypasses the dependency
-pin and CMake does not update the supplied sources.
+`cmake/rj_libvfio_user.cmake`, or a checkout that has `VFU_SGL_POSTED` and
+preserves the upper address bits of sub-4-GiB 64-bit BARs, because this
+override bypasses the dependency pin and CMake does not update the supplied
+sources.
 
 Check the QEMU capabilities before building a guest:
 

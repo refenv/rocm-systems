@@ -151,6 +151,29 @@ bool VfioUserClient::receive(std::vector<std::byte> &payload) {
   return (header.flags & VFIO_USER_F_ERROR) == 0;
 }
 
+bool VfioUserClient::receive_posted_write(uint64_t &address, std::vector<std::byte> &data) {
+  vfio_user_header header{};
+  if (!read_exactly(socket_, &header, sizeof(header)) || header.cmd != VFIO_USER_DMA_WRITE ||
+      (header.flags & VFIO_USER_F_TYPE_MASK) != VFIO_USER_F_TYPE_COMMAND ||
+      (header.flags & VFIO_USER_F_NO_REPLY) == 0 ||
+      header.msg_size < sizeof(header) + sizeof(vfio_user_dma_region_access) ||
+      header.msg_size > kMaxReplyBytes) {
+    return false;
+  }
+  std::vector<std::byte> payload(header.msg_size - sizeof(header));
+  if (!read_exactly(socket_, payload.data(), payload.size())) {
+    return false;
+  }
+  vfio_user_dma_region_access access{};
+  std::memcpy(&access, payload.data(), sizeof(access));
+  if (access.count != payload.size() - sizeof(access)) {
+    return false;
+  }
+  address = access.addr;
+  data.assign(payload.begin() + sizeof(access), payload.end());
+  return true;
+}
+
 bool VfioUserClient::request(uint16_t command, std::span<const std::byte> payload, int fd,
                              std::vector<std::byte> &reply) {
   return send(command, payload, fd) && receive(reply);
@@ -277,12 +300,12 @@ bool VfioUserClient::region_write(uint32_t region, uint64_t offset,
 }
 
 bool VfioUserClient::dma_map(uint64_t iova, uint64_t size, int fd, uint64_t fd_offset,
-                             bool writable) {
+                             bool writable, bool file_io) {
   vfio_user_dma_map request_body{};
   request_body.argsz = sizeof(request_body);
   request_body.flags = VFIO_USER_F_DMA_REGION_READ | (writable ? VFIO_USER_F_DMA_REGION_WRITE : 0);
   if (fd >= 0) {
-    request_body.flags |= VFIO_USER_F_DMA_REGION_MMAP;
+    request_body.flags |= file_io ? VFIO_USER_F_DMA_REGION_FILE_IO : VFIO_USER_F_DMA_REGION_MMAP;
   }
   request_body.offset = fd_offset;
   request_body.addr = iova;

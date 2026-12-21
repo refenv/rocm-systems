@@ -36,19 +36,25 @@
 /// take the gate either.
 ///
 /// Ordinary guest RAM is reachable only when the client shared it mmap-ably. A
-/// window that must instead be fetched by sending the client a command is refused,
-/// because unless the client negotiated a second socket for those, the command
-/// travels on the same connection it may itself be sending on, which the library
-/// documents as known to break; whether that socket was negotiated is not
-/// exposed, and the peer sends when it likes, so the collision is not confined
-/// to any one thread or moment. A window the client shared as a descriptor to be
-/// read with file I/O would in fact be safe, but the public API gives no way to
-/// tell it apart from one needing protocol traffic, so it is declined too. In
-/// practice a VMM shares guest RAM mmap-ably. A descriptorless DMA map whose
-/// IOVA resolves uniquely to another live function's PCI BAR is served from
-/// that owner's sealed backing through the node-local fabric. This uses the
-/// standard VFIO-user map and never sends a DMA request back over the client's
-/// socket.
+/// read of a window that must instead be fetched by sending the client a
+/// command is refused, because unless the client negotiated a second socket for
+/// those, the command travels on the same connection it may itself be sending
+/// on, which the library documents as known to break; whether that socket was
+/// negotiated is not exposed, and the peer sends when it likes, so the
+/// collision is not confined to any one thread or moment. A window the client
+/// shared as a descriptor to be read with file I/O would in fact be safe, but
+/// the public API gives no way to tell it apart from one needing protocol
+/// traffic, so a read of it is refused too. A write to a writable window the
+/// library did not map, whether the client shared it without a descriptor or as
+/// a descriptor for file I/O, is the exception on a standalone host: it is sent
+/// as a VFIO_USER_DMA_WRITE with the No_reply bit, which waits for no reply on
+/// that connection, only for room in the socket's send buffer, so the client
+/// must keep reading the socket while its own commands are pending; see @ref
+/// record_posted_window. In practice a VMM shares guest RAM mmap-ably. A
+/// descriptorless DMA map whose IOVA resolves uniquely to another live
+/// function's PCI BAR is served from that owner's sealed backing through the
+/// node-local fabric. This uses the standard VFIO-user map and never sends a
+/// DMA request back over the client's socket.
 ///
 /// A device that shares a BAR by descriptor is served to one client only. The
 /// mapping outlives the connection and cannot be taken back, so a later client
@@ -74,6 +80,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -235,6 +242,20 @@ public:
   /// @brief Count a faulted device access to guest memory; warn at the client's first.
   void note_faulted_access(uint64_t guest_phys, std::size_t length, const char *kind);
 
+  /// @brief Admit a writable window the library did not map: one the client
+  ///        shares without a descriptor, such as another device's BAR, or as a
+  ///        descriptor for file I/O.
+  /// @details A device write wholly inside one such window is sent to the client
+  /// as a posted VFIO_USER_DMA_WRITE, the way a PCIe posted write travels to a
+  /// peer, and a read of it faults: a read would wait for the client, which can
+  /// itself be waiting on this server. Only a standalone host admits one; on a
+  /// host bound to target grants the grant table decides every peer route.
+  /// @retval false The host is bound to target grants, so the window is not admitted.
+  [[nodiscard]] bool record_posted_window(const simdojo::DmaRegion &region);
+
+  /// @brief Withdraw a window @ref record_posted_window admitted.
+  void forget_posted_window(const simdojo::DmaRegion &region);
+
   /// @brief Forget a guest memory window that the client withdrew.
   /// @param[in] region The window being withdrawn.
   /// @details Returns only once no copy is still using the window's mapping,
@@ -276,6 +297,17 @@ private:
   /// @brief Forget every window, waiting out copies still inside one. The
   ///        caller holds @ref state_mutex_.
   void clear_guest_regions_locked();
+
+  /// @brief Whether one posted window holds all of [guest_phys, guest_phys + length).
+  /// @details Called with @ref state_mutex_ held.
+  [[nodiscard]] bool posted_window_covers_locked(uint64_t guest_phys, std::size_t length) const;
+
+  /// @brief Send a device write to the client as a posted VFIO_USER_DMA_WRITE.
+  /// @details Called with @ref vfu_mutex_ and @ref state_mutex_ held. Returns
+  /// once the message is sent: the client applies it later, in order with the
+  /// device's other posted writes but not with its writes to shared memory.
+  [[nodiscard]] simdojo::DmaAccessOutcome post_write_locked(uint64_t guest_phys, void *data,
+                                                            std::size_t length);
   /// @brief Shut out the copies that bypass libvfio-user, where there are any.
   ///        The caller holds @ref state_mutex_.
   /// @returns Exclusive ownership of @ref mapped_gate_ on a standalone host,
@@ -399,6 +431,11 @@ private:
   uint64_t declined_bytes_ = 0;
   bool warned_faulted_access_ = false;
   uint64_t faulted_accesses_ = 0;
+  /// @brief Windows @ref record_posted_window admitted, base to length.
+  /// @details Guarded by @ref state_mutex_, and emptied with @ref guest_regions_.
+  std::map<uint64_t, uint64_t> posted_windows_;
+  bool announced_posted_window_ = false;
+  uint64_t posted_writes_ = 0;
   /// Read and publish only from the serving thread while holding vfu_mutex_.
   void refresh_peer_bar_window();
   std::optional<simdojo::PciBarAddressDecoder::Window> last_published_peer_bar_;

@@ -65,10 +65,12 @@ public:
   ///               without one. The request still succeeds -- the protocol has
   ///               no way to refuse it -- but the transport keeps such a window
   ///               away from the device, so a true return does not mean the
-  ///               device can reach it.
+  ///               device can reach it. A writable one is served by posted
+  ///               writes only, which @ref receive_posted_write reads.
   /// @param[in] fd_offset Offset into @p fd of the window base.
+  /// @param[in] file_io Share @p fd for file I/O rather than for mmap.
   [[nodiscard]] bool dma_map(uint64_t iova, uint64_t size, int fd, uint64_t fd_offset,
-                             bool writable = true);
+                             bool writable = true, bool file_io = false);
 
   /// @brief Withdraw a previously shared window.
   /// @param[in] iova Guest-physical base address of the window.
@@ -76,6 +78,13 @@ public:
   [[nodiscard]] bool dma_unmap(uint64_t iova, uint64_t size);
 
   [[nodiscard]] bool device_reset();
+
+  /// @brief Read the next message the server sent, which must be a
+  ///        VFIO_USER_DMA_WRITE that asks for no reply.
+  /// @param[out] address Guest address the write targets.
+  /// @param[out] data The bytes written.
+  /// @retval false The message was anything else, or none arrived in time.
+  [[nodiscard]] bool receive_posted_write(uint64_t &address, std::vector<std::byte> &data);
 
 private:
   [[nodiscard]] bool set_irqs(uint32_t index, uint32_t flags, uint32_t count, int fd);

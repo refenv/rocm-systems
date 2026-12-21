@@ -17,6 +17,7 @@
 #include "simdojo/sim/simulation.h"
 #include "simdojo/sim/topology.h"
 #include "util/diagnostic.h"
+#include "util/log.h"
 
 #include <gtest/gtest.h>
 
@@ -738,6 +739,136 @@ TEST(VfioDeviceHost, ReportsAFaultedAccessOnce) {
   EXPECT_EQ(warnings.find(expected, at + 1), std::string::npos)
       << "the fault was reported more than once:\n"
       << warnings;
+}
+
+// A window shared without a descriptor, such as another device's BAR, is
+// reached by message: a store to it is sent as a posted write, the way a PCIe
+// switch forwards one to a peer, so a doorbell write needs no shared mapping.
+TEST(VfioDeviceHost, PostsAStoreToAWindowSharedWithoutADescriptor) {
+  ServedDevice served;
+  ASSERT_TRUE(served.start());
+  rocjitsu::test::VfioUserClient client;
+  ASSERT_TRUE(served.attach(client));
+  uint32_t regions = 0;
+  uint32_t irqs = 0;
+  ASSERT_TRUE(client.device_info(regions, irqs));
+  ASSERT_TRUE(client.dma_map(0xfe000000, 0x4000, -1, 0));
+
+  const std::array<std::byte, 4> doorbell{std::byte{0x07}, std::byte{0}, std::byte{0},
+                                          std::byte{0}};
+  EXPECT_EQ(served.host().write_outcome(0xfe001008, doorbell), simdojo::DmaAccessOutcome::Complete);
+  uint64_t address = 0;
+  std::vector<std::byte> data;
+  ASSERT_TRUE(client.receive_posted_write(address, data));
+  EXPECT_EQ(address, 0xfe001008u);
+  EXPECT_TRUE(std::ranges::equal(data, doorbell));
+
+  EXPECT_EQ(served.host().atomic_store(0xfe00100c, 4, 0x2a), simdojo::DmaAccessOutcome::Complete);
+  ASSERT_TRUE(client.receive_posted_write(address, data));
+  EXPECT_EQ(address, 0xfe00100cu);
+  const std::array<std::byte, 4> stored{std::byte{0x2a}, std::byte{0}, std::byte{0}, std::byte{0}};
+  EXPECT_TRUE(std::ranges::equal(data, stored));
+
+  EXPECT_EQ(served.device().mapped_regions(), 0u)
+      << "the device must not be told about a window it can only write by message";
+}
+
+// The library does not map a window shared for file I/O either, so a store to
+// one is posted too, and a read of it faults rather than wait for the client.
+TEST(VfioDeviceHost, PostsAStoreToAWindowSharedForFileIo) {
+  ServedDevice served;
+  ASSERT_TRUE(served.start());
+  rocjitsu::test::VfioUserClient client;
+  ASSERT_TRUE(served.attach(client));
+  uint32_t regions = 0;
+  uint32_t irqs = 0;
+  ASSERT_TRUE(client.device_info(regions, irqs));
+
+  constexpr uint64_t kWindowSize = 0x1000;
+  const int backing = ::memfd_create("rj-vfu-test-file-io-window", 0);
+  ASSERT_GE(backing, 0);
+  ASSERT_EQ(::ftruncate(backing, kWindowSize), 0);
+  ASSERT_TRUE(client.dma_map(0xfe000000, kWindowSize, backing, 0, /*writable=*/true,
+                             /*file_io=*/true));
+  ::close(backing);
+
+  const std::array<std::byte, 4> doorbell{std::byte{0x07}, std::byte{0}, std::byte{0},
+                                          std::byte{0}};
+  EXPECT_EQ(served.host().write_outcome(0xfe000008, doorbell), simdojo::DmaAccessOutcome::Complete);
+  uint64_t address = 0;
+  std::vector<std::byte> data;
+  ASSERT_TRUE(client.receive_posted_write(address, data));
+  EXPECT_EQ(address, 0xfe000008u);
+  EXPECT_TRUE(std::ranges::equal(data, doorbell));
+
+  std::array<std::byte, 4> word{};
+  EXPECT_EQ(served.host().read_outcome(0xfe000008, word), simdojo::DmaAccessOutcome::Faulted);
+  EXPECT_EQ(served.device().mapped_regions(), 0u);
+}
+
+// A window withdrawn and shared again mmap-ably is no longer a posted window.
+TEST(VfioDeviceHost, StoresToAWindowRemappedMappablyAfterAPostedWindowIsWithdrawn) {
+  ServedDevice served;
+  ASSERT_TRUE(served.start());
+  rocjitsu::test::VfioUserClient client;
+  ASSERT_TRUE(served.attach(client));
+  uint32_t regions = 0;
+  uint32_t irqs = 0;
+  ASSERT_TRUE(client.device_info(regions, irqs));
+
+  constexpr uint64_t kWindowSize = 0x1000;
+  ASSERT_TRUE(client.dma_map(0xfe000000, kWindowSize, -1, 0));
+  ASSERT_TRUE(client.dma_unmap(0xfe000000, kWindowSize));
+  const int backing = ::memfd_create("rj-vfu-test-remapped-window", 0);
+  ASSERT_GE(backing, 0);
+  ASSERT_EQ(::ftruncate(backing, kWindowSize), 0);
+  ASSERT_TRUE(client.dma_map(0xfe000000, kWindowSize, backing, 0));
+
+  EXPECT_EQ(served.host().atomic_store(0xfe000008, 4, 0x2a), simdojo::DmaAccessOutcome::Complete);
+  uint32_t stored = 0;
+  ASSERT_EQ(::pread(backing, &stored, sizeof(stored), 8), static_cast<ssize_t>(sizeof(stored)));
+  EXPECT_EQ(stored, 0x2au);
+  ::close(backing);
+
+  ASSERT_TRUE(client.set_io_timeout(std::chrono::seconds(1)));
+  uint64_t address = 0;
+  std::vector<std::byte> data;
+  EXPECT_FALSE(client.receive_posted_write(address, data))
+      << "a store to a mapped window must not reach the client as a message";
+}
+
+// Nothing that needs a value back can be served by a posted write, and a store
+// is posted only when one window holds all of it.
+TEST(VfioDeviceHost, FaultsWhatAPostedWriteCannotServe) {
+  ServedDevice served;
+  ASSERT_TRUE(served.start());
+  rocjitsu::test::VfioUserClient client;
+  ASSERT_TRUE(served.attach(client));
+  uint32_t regions = 0;
+  uint32_t irqs = 0;
+  ASSERT_TRUE(client.device_info(regions, irqs));
+  testing::internal::CaptureStderr();
+  ASSERT_TRUE(client.dma_map(0xfe000000, 0x1000, -1, 0));
+  ASSERT_TRUE(client.dma_map(0xfe100000, 0x1000, -1, 0, /*writable=*/false));
+
+  using simdojo::DmaAccessOutcome;
+  std::array<std::byte, 4> word{};
+  const std::array<std::byte, 8> straddling{};
+  EXPECT_EQ(served.host().read_outcome(0xfe000000, word), DmaAccessOutcome::Faulted);
+  EXPECT_EQ(served.host().atomic_load(0xfe000000, 4).outcome, DmaAccessOutcome::Faulted);
+  EXPECT_EQ(served.host().compare_exchange(0xfe000000, 4, 0, 1).outcome, DmaAccessOutcome::Faulted);
+  EXPECT_EQ(served.host().write_outcome(0xfe000ffc, straddling), DmaAccessOutcome::Faulted);
+  EXPECT_EQ(served.host().write_outcome(0xfe100000, word), DmaAccessOutcome::Faulted);
+  const std::string warnings = testing::internal::GetCapturedStderr();
+
+  EXPECT_NE(warnings.find("ignoring the guest window at 0xfe100000+4096"), std::string::npos)
+      << "a read-only window without a descriptor must still be declined:\n"
+      << warnings;
+  ASSERT_TRUE(client.set_io_timeout(std::chrono::seconds(1)));
+  uint64_t address = 0;
+  std::vector<std::byte> data;
+  EXPECT_FALSE(client.receive_posted_write(address, data))
+      << "a faulted access must not reach the client";
 }
 
 TEST(VfioTargetGrants, StandardDescriptorlessMapResolvesOwnerFromPciBar) {
@@ -2273,7 +2404,7 @@ TEST(VfioDeviceHostLifecycle, LogsCountsBeforeStoppingWhenTheSoleClientLeaves) {
     uint32_t regions = 0;
     uint32_t irqs = 0;
     ASSERT_TRUE(client.device_info(regions, irqs));
-    ASSERT_TRUE(client.dma_map(0x200000, 0x1000, -1, 0));
+    ASSERT_TRUE(client.dma_map(0x200000, 0x1000, -1, 0, /*writable=*/false));
     const std::array<std::byte, 4> doorbell{};
     std::array<std::byte, 4> observed{};
     using simdojo::DmaAccessOutcome;
@@ -2384,6 +2515,59 @@ TEST(VfioDeviceHostLifecycle, ReportsFaultedAccessesPerClient) {
   EXPECT_EQ(count_occurrences(warnings, "vfu: 1 device access(es) to guest memory faulted"), 1u)
       << "the second client's total must not include the first client's faults:\n"
       << warnings;
+}
+
+// Each client is warned once that it has a posted window, and at disconnect
+// learns, at the info level, how many of its writes were posted.
+TEST(VfioDeviceHostLifecycle, ReportsPostedWritesPerClient) {
+  struct RestoreLevel {
+    util::Logger::Level saved = util::Logger::runtime_level();
+    ~RestoreLevel() { util::Logger::set_runtime_level(saved); }
+  } restore;
+  ServedDevice served;
+  ASSERT_TRUE(served.start());
+  const std::array<std::byte, 4> doorbell{};
+  using simdojo::DmaAccessOutcome;
+
+  testing::internal::CaptureStderr();
+  util::Logger::set_runtime_level(util::Logger::Level::WARN);
+  {
+    rocjitsu::test::VfioUserClient client;
+    ASSERT_TRUE(served.attach(client));
+    ASSERT_TRUE(finish_protocol_request(client));
+    ASSERT_TRUE(client.dma_map(0xfe000000, 0x1000, -1, 0));
+    for (int store = 0; store < 3; ++store) {
+      EXPECT_EQ(served.host().write_outcome(0xfe000008, doorbell), DmaAccessOutcome::Complete);
+    }
+  }
+  EXPECT_TRUE(wait_for_disconnects(served.host(), 1));
+  {
+    rocjitsu::test::VfioUserClient client;
+    ASSERT_TRUE(served.attach(client));
+    ASSERT_TRUE(finish_protocol_request(client));
+    // Only now has the serving thread reported the first client's disconnect.
+    util::Logger::set_runtime_level(util::Logger::Level::INFO);
+    ASSERT_TRUE(client.dma_map(0xfe000000, 0x1000, -1, 0));
+    for (int store = 0; store < 2; ++store) {
+      EXPECT_EQ(served.host().write_outcome(0xfe000008, doorbell), DmaAccessOutcome::Complete);
+    }
+  }
+  EXPECT_TRUE(wait_for_disconnects(served.host(), 2));
+  served.stop_serving();
+  const std::string log = testing::internal::GetCapturedStderr();
+
+  EXPECT_EQ(count_occurrences(log, "the guest window at 0xfe000000+4096 and any others like it "
+                                   "have no shared mapping"),
+            2u)
+      << "each client must be warned once, also at the default level:\n"
+      << log;
+  EXPECT_EQ(count_occurrences(log, "posted DMA writes during that connection"), 1u)
+      << "the count is info, so only the second client's appears:\n"
+      << log;
+  EXPECT_EQ(
+      count_occurrences(log, "vfu: 2 device write(s) went to the client as posted DMA writes"), 1u)
+      << "the second client's count must not include the first client's writes:\n"
+      << log;
 }
 
 TEST(VfioDeviceHost, DisarmingMsixSuppressesOnlyNotification) {
