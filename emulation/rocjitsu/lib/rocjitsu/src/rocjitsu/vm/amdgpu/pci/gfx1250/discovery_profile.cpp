@@ -35,6 +35,8 @@ constexpr uint64_t kMpBases[] = {0x00016000, 0x00016200, 0x0001CE00, 0x00DC0000,
                                  0x00E40000, 0x00E80000, 0x00EC0000, 0x00F00000, 0x02400400,
                                  0x0243FC00, 0x0244D400, 0x03200000, 0x03240000, 0x03280000};
 
+/// @brief SMUIO's two segments; the reference-clock counter is at index 1.
+constexpr uint64_t kSmuioBases[] = {0x00016800, 0x00016A00};
 constexpr uint64_t kOssSysBases[] = {0x000010A0, 0x0240A000};
 constexpr uint64_t kNbifBases[] = {0x00000000, 0x00000014, 0x00000D20,
                                    0x00010400, 0x0241B000, 0x04040000};
@@ -67,6 +69,9 @@ IpDiscoverySpec gfx1250_discovery_spec(const GpuDiscoveryTopology &topology) {
                          .revision = 8,
                          .register_bases = bases(kMpBases)});
   spec.blocks.push_back(kMp11508Ip.instance(0, bases(kMpBases)));
+  // Without SMUIO the driver has no way to read the GPU's reference clock, and
+  // KFD reports a GPU clock counter of zero to every process.
+  spec.blocks.push_back(kSmuio1508Ip.instance(0, bases(kSmuioBases)));
   spec.blocks.push_back({.hardware_id = IpHardwareId::OssSys,
                          .instance = 0,
                          .major = 7,

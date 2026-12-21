@@ -8,11 +8,13 @@
 #include "rocjitsu/vm/amdgpu/pci/gfx1250/profile.h"
 #include "rocjitsu/vm/amdgpu/pci/gfx1250/register_layouts.h"
 #include "rocjitsu/vm/amdgpu/pci/gfx1250/smu.h"
+#include "rocjitsu/vm/amdgpu/pci/gfx1250/smuio.h"
 
 namespace rocjitsu {
 
 inline constexpr ManagementBlockProfile kGfx1250Management[] = {
     {kMp11508Ip, make_gfx1250_smu},
+    {kSmuio1508Ip, make_gfx1250_smuio},
 };
 
 inline constexpr PciBlockProfile kGfx1250Blocks = {

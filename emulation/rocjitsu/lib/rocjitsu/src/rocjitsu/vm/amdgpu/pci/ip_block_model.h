@@ -229,6 +229,12 @@ public:
     return {};
   }
 
+  /// @brief Update a claimed register just before the guest reads it.
+  ///
+  /// @details For registers whose value is a property of the moment, such as a
+  /// free-running counter, rather than of what was last written.
+  virtual void prepare_register_read(uint64_t byte_offset) { (void)byte_offset; }
+
   /// @brief Observe a modelled register write after it has reached storage.
   virtual void observe_register_write(uint64_t byte_offset, PciMemoryAccess &memory) {
     (void)byte_offset;

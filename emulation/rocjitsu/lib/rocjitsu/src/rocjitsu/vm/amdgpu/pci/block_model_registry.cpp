@@ -53,6 +53,7 @@ std::unique_ptr<IpBlockModel> make_management_model(const PciBlockProfile &targe
 /// discovery record selects its own register layout.
 const BlockModelBinding kBlockModels[] = {
     {IpHardwareId::Mp1, make_management_model, false},
+    {IpHardwareId::Smuio, make_management_model, false},
     {IpHardwareId::Nbif,
      [](const PciBlockProfile &target, const IpBlock &block, const GpuPciDeviceSpec &spec,
         IpRegisterWindow registers) {

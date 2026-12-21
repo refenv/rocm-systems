@@ -14,6 +14,7 @@
 #include "rocjitsu/vm/amdgpu/command_processor.h"
 #include "rocjitsu/vm/amdgpu/compute_queue_binding_factory.h"
 #include "rocjitsu/vm/amdgpu/cu/compute_unit.h"
+#include "rocjitsu/vm/amdgpu/hsa_clock.h"
 #include "rocjitsu/vm/amdgpu/pci/bar_access_trace.h"
 #include "rocjitsu/vm/amdgpu/pci/gpu_generation_registry.h"
 #include "rocjitsu/vm/amdgpu/pci/gpu_pci_device.h"
@@ -166,6 +167,29 @@ TEST_F(GpuDevice, SmuReportsReadinessAndTheSelectedFirmwareInterface) {
   EXPECT_EQ(read_register_at(kSmuArg0), 0x007d0000u);
   write_register_at(kSmuMessage, 0xffff);
   EXPECT_EQ(read_register_at(kSmuResponse), 0xfeu);
+}
+
+// Physical BAR5 offsets from the selected driver's SMUIO 15.0.8 header.
+constexpr uint64_t kTscUpper = (0x16a00 + 0x30) * 4;
+constexpr uint64_t kTscLower = (0x16a00 + 0x31) * 4;
+
+TEST_F(GpuDevice, SmuioReferenceClockCounterCountsInTheTimestampTimebase) {
+  const auto counter = [&] {
+    const uint64_t upper = read_register_at(kTscUpper);
+    return (upper << 32) | read_register_at(kTscLower);
+  };
+  const uint64_t ticks_per_us = rocjitsu::amdgpu::gpu_clock_mhz(rocjitsu::IsaFamily::Cdna5);
+  const auto start = std::chrono::steady_clock::now();
+  const uint64_t first = counter();
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  const uint64_t second = counter();
+  const auto elapsed =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+          .count();
+  EXPECT_NE(first, 0u);
+  // At least the 10 ms slept and at most the time measured around it.
+  EXPECT_GE(second - first, 10'000 * ticks_per_us);
+  EXPECT_LE(second - first, static_cast<uint64_t>(elapsed) * ticks_per_us / 1000 + 1);
 }
 
 TEST_F(GpuDevice, SmuTransfersMetricsToTheSelectedDriverBuffer) {

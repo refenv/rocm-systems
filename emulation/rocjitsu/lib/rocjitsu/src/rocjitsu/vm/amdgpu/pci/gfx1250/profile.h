@@ -14,6 +14,7 @@ inline constexpr IpBlockVersion kAtHub410Ip{IpHardwareId::AtHub, 4, 1, 0};
 inline constexpr IpBlockVersion kSdma710Ip{IpHardwareId::Sdma0, 7, 1, 0};
 
 inline constexpr IpBlockVersion kMp11508Ip{IpHardwareId::Mp1, 15, 0, 8};
+inline constexpr IpBlockVersion kSmuio1508Ip{IpHardwareId::Smuio, 15, 0, 8};
 
 inline constexpr uint32_t kGfx1250TargetVersions[] = {120500};
 inline constexpr GpuGenerationDescriptor kGfx1250Generation = {

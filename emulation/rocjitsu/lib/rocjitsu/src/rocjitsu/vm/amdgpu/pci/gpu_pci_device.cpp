@@ -1219,6 +1219,11 @@ int64_t GpuPciDevice::access_registers(std::span<std::byte> buf, uint64_t offset
     return 4;
   }
 
+  if (modelled) {
+    for (const OwnedBlockModel &owned : models_) {
+      owned.model_->prepare_register_read(offset);
+    }
+  }
   const uint32_t value = modelled ? registers_.value(offset) : 0;
   std::memcpy(buf.data(), &value, sizeof(value));
   return 4;

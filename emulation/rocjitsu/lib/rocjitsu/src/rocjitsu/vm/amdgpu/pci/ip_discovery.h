@@ -40,6 +40,7 @@ constexpr std::size_t kDiscoveryTableBytes = 10 * 1024;
 /// generated table can currently describe are listed.
 enum class IpHardwareId : uint16_t {
   Mp1 = 1,     ///< System management, which owns power and clocks.
+  Smuio = 4,   ///< SMU I/O, which holds the GPU's reference-clock counter.
   Gc = 11,     ///< Graphics and compute; its instance count is the XCC mask.
   MmHub = 34,  ///< Memory hub.
   AtHub = 35,  ///< Address translation hub.
