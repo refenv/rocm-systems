@@ -8,10 +8,11 @@ g++ rejects in the C++ that includes them; rocjitsu links libvfio-user and
 json-c statically, so everything else the binaries link must come from the
 archive, and becomes the package's Depends.
 
-The deb is <version>+xnvme<n> for a release, or <version>+xnvme0~g<commit>
-for a build of the branch, with 'xnvme_ci.n' as <n>. Next to rocjitsu's
-device configs it ships 'xnvme_ci.gpu_config', which is
-'xnvme_ci.gpu_config_base' with a VRAM window of 'xnvme_ci.vram_aperture_mib'.
+The deb is <version>+refenv<n> for a release, or <version>+refenv0~g<commit>
+for a build of the branch, with 'refenv.n' as <n> and <version> as
+packaging/refenv/version prints it. Next to rocjitsu's device configs it ships
+'refenv.gpu_config', which is 'refenv.gpu_config_base' with a VRAM window of
+'refenv.vram_aperture_mib'.
 
 Retargetable: true
 ------------------
@@ -21,7 +22,7 @@ import logging as log
 import shlex
 
 RJ = "emulation/rocjitsu"
-HERE = f"{RJ}/packaging/xnvme-ci"
+HERE = f"{RJ}/packaging/refenv"
 DERIVE_CONFIG = (
     "python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); "
     "c[\"vm\"][\"gpu\"].setdefault(\"pci\",{})[\"vram_aperture_bytes\"]=int(sys.argv[3]); "
@@ -30,25 +31,24 @@ DERIVE_CONFIG = (
 
 
 def main(args, cijoe):
-    """Build the rocjitsu-host deb into 'xnvme_ci.out'"""
+    """Build the rocjitsu-host deb into 'refenv.out'"""
 
-    src = cijoe.getconf("xnvme_ci.src")
-    out = cijoe.getconf("xnvme_ci.out")
-    n = int(cijoe.getconf("xnvme_ci.n"))
-    config_base = cijoe.getconf("xnvme_ci.gpu_config_base")
-    config = cijoe.getconf("xnvme_ci.gpu_config")
-    aperture_mib = int(cijoe.getconf("xnvme_ci.vram_aperture_mib"))
+    src = cijoe.getconf("refenv.src")
+    out = cijoe.getconf("refenv.out")
+    n = int(cijoe.getconf("refenv.n"))
+    config_base = cijoe.getconf("refenv.gpu_config_base")
+    config = cijoe.getconf("refenv.gpu_config")
+    aperture_mib = int(cijoe.getconf("refenv.vram_aperture_mib"))
 
     err, state = cijoe.run(
-        f"sed -n 's/^project(rocm_jit_suite VERSION \\([0-9.]*\\)).*/\\1/p' {RJ}/CMakeLists.txt && "
-        "git rev-parse --short HEAD",
+        f"{HERE}/version && git rev-parse --short HEAD",
         cwd=src,
     )
     if err or len(state.output().split()) < 2:
         log.error(f"could not read rocjitsu's version in {src}")
         return errno.EINVAL
     base, sha = state.output().split()[-2:]
-    version = f"{base}+xnvme{n}" if n else f"{base}+xnvme0~g{sha}"
+    version = f"{base}+refenv{n}" if n else f"{base}+refenv0~g{sha}"
     log.info(f"packaging rocjitsu-host {version}")
 
     err, _ = cijoe.run(
@@ -102,7 +102,7 @@ Maintainer: Simon A. F. Lund <os@safl.dk>
 Depends: {deps}
 Section: misc
 Priority: optional
-Homepage: https://github.com/safl/rocm-systems/tree/xnvme-ci/artifacts/emulation/rocjitsu
+Homepage: https://github.com/refenv/rocm-systems/tree/refenv/artifacts/emulation/rocjitsu
 Description: rocjitsu emulated AMD GPU, served over vfio-user
  The rocjitsu vfio-user server from {sha}, built with
  ROCJITSU_ENABLE_VFIO, under /opt/rocjitsu, with its device configs,

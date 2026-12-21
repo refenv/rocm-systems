@@ -3,7 +3,7 @@
 Package the guest's firmware fixtures and amdgpu options
 ========================================================
 
-Builds rocjitsu-guest-firmware from the rocjitsu-host deb in 'xnvme_ci.out':
+Builds rocjitsu-guest-firmware from the rocjitsu-host deb in 'refenv.out':
 its ip_discovery.bin comes from that deb's rj-ip-discovery, so it describes
 the GPU that server presents, and the package takes its version; the
 amdgpu options' vramlimit is the VRAM window of that server's config.
@@ -20,7 +20,7 @@ import logging as log
 import shlex
 
 RJ = "emulation/rocjitsu"
-HERE = f"{RJ}/packaging/xnvme-ci"
+HERE = f"{RJ}/packaging/refenv"
 APERTURE_MIB = (
     "python3 -I -c 'import json,sys; "
     "print(json.load(open(sys.argv[1]))[\"vm\"][\"gpu\"][\"pci\"][\"vram_aperture_bytes\"] >> 20)'"
@@ -32,12 +32,12 @@ MEC_STAMP = (
 
 
 def main(args, cijoe):
-    """Build the rocjitsu-guest-firmware deb into 'xnvme_ci.out'"""
+    """Build the rocjitsu-guest-firmware deb into 'refenv.out'"""
 
-    src = cijoe.getconf("xnvme_ci.src")
-    out = cijoe.getconf("xnvme_ci.out")
-    gpu = cijoe.getconf("xnvme_ci.gpu")
-    gpu_config = cijoe.getconf("xnvme_ci.gpu_config")
+    src = cijoe.getconf("refenv.src")
+    out = cijoe.getconf("refenv.out")
+    gpu = cijoe.getconf("refenv.gpu")
+    gpu_config = cijoe.getconf("refenv.gpu_config")
 
     err, state = cijoe.run(f"dpkg-deb -f $(ls {out}/rocjitsu-host_*.deb) Version")
     if err:

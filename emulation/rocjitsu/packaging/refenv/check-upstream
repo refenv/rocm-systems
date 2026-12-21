@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""
+Check that ./upstream names the merge base of a commit and ROCm's develop
+
+    check-upstream <commit>
+
+The commit must be reachable on GitHub, in ROCm/rocm-systems or a fork of it.
+GitHub's compare API gives the merge base, so no history is fetched; GH_TOKEN,
+when set, authenticates the request. Exits 1 with a message when ./upstream
+names another commit or committer date (UTC), which happens when a rebase did
+not update it, or when GitHub gives no merge base for the commit.
+"""
+import json
+import os
+import sys
+import urllib.request
+from pathlib import Path
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    commit, date = (Path(__file__).parent / "upstream").read_text().split()
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/ROCm/rocm-systems/compare/develop...{sys.argv[1]}",
+        headers={"Accept": "application/vnd.github+json"},
+    )
+    if os.environ.get("GH_TOKEN"):
+        request.add_header("Authorization", f"Bearer {os.environ['GH_TOKEN']}")
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            base = json.load(response)["merge_base_commit"]
+    except OSError as error:
+        sys.exit(f"check-upstream: GitHub gave no merge base for {sys.argv[1]}: {error}")
+    base_date = base["commit"]["committer"]["date"][:10]
+    if (base["sha"], base_date) != (commit, date):
+        sys.exit(f"upstream names {commit} {date}; the merge base with develop is "
+                 f"{base['sha']} {base_date}")
+
+
+if __name__ == "__main__":
+    main()

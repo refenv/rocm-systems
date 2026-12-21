@@ -24,7 +24,7 @@ steps:
 
 - name: firmware_builder_tests
   run: |
-    cd {{ config.xnvme_ci.src }} && python3 -m unittest emulation/rocjitsu/tests/tools/test_vfio_guest_firmware.py
+    cd {{ config.refenv.src }} && python3 -m unittest emulation/rocjitsu/tests/tools/test_vfio_guest_firmware.py
 
 - name: rj_packages_check
   uses: rj_packages_check

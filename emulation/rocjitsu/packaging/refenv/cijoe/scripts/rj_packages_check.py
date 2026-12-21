@@ -3,11 +3,11 @@
 Install rocjitsu-host and rocjitsu-guest-firmware and check what each relies on
 ===============================================================================
 
-Installs both debs from 'xnvme_ci.out' and checks that the server runs; that
+Installs both debs from 'refenv.out' and checks that the server runs; that
 the firmware is where amdgpu looks, with the MEC stamped 2090; that
 ip_discovery.bin is the one this rocjitsu-host's rj-ip-discovery writes; and
 that the amdgpu options are in place, with vramlimit equal to the BAR the
-server's 'xnvme_ci.gpu_config' presents, which is 'xnvme_ci.vram_aperture_mib'.
+server's 'refenv.gpu_config' presents, which is 'refenv.vram_aperture_mib'.
 A larger vramlimit lets amdgpu place buffers outside the BAR, which a dma-buf
 pin then has to move.
 
@@ -24,10 +24,10 @@ CONF = "/etc/modprobe.d/amdgpu-rocjitsu.conf"
 def main(args, cijoe):
     """Install and check both debs"""
 
-    out = cijoe.getconf("xnvme_ci.out")
-    gpu = cijoe.getconf("xnvme_ci.gpu")
-    gpu_config = cijoe.getconf("xnvme_ci.gpu_config")
-    aperture_mib = int(cijoe.getconf("xnvme_ci.vram_aperture_mib"))
+    out = cijoe.getconf("refenv.out")
+    gpu = cijoe.getconf("refenv.gpu")
+    gpu_config = cijoe.getconf("refenv.gpu_config")
+    aperture_mib = int(cijoe.getconf("refenv.vram_aperture_mib"))
 
     err, _ = cijoe.run(
         "export DEBIAN_FRONTEND=noninteractive && apt-get -qy update && "
