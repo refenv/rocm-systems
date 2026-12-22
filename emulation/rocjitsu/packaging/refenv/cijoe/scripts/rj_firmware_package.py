@@ -51,7 +51,7 @@ def main(args, cijoe):
         f"dpkg-deb -x $(ls {out}/rocjitsu-host_*.deb) $work/host && mkdir -p $(dirname {fw}) && "
         f"python3 -I {RJ}/tools/vfio_guest_firmware.py --output {fw} && "
         f"$work/host/opt/rocjitsu/bin/rj-ip-discovery {gpu} {fw}/ip_discovery.bin && "
-        f"{MEC_STAMP} {fw}/gc_12_1_0_mec.bin",
+        f"{MEC_STAMP} {fw}/gc_12_1_0_mec.bin && {MEC_STAMP} {fw}/gc_12_1_0_mec_1.bin",
         cwd=src,
     )
     if err:

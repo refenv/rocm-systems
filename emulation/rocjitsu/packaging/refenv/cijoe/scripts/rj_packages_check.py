@@ -42,14 +42,15 @@ def main(args, cijoe):
         log.error(f"the firmware is not under {FW}")
         return err
 
-    err, state = cijoe.run(
-        "python3 -I -c 'import struct,sys; d=open(sys.argv[1],\"rb\").read(); "
-        f"print(struct.unpack_from(\"<I\",d,16)[0])' {FW}/gc_12_1_0_mec.bin"
-    )
-    mec = state.output().strip().splitlines()[-1] if not err else ""
-    if mec != "2090":
-        log.error(f"MEC ucode_version {mec}, not 2090")
-        return errno.EINVAL
+    for name in ["gc_12_1_0_mec.bin", "gc_12_1_0_mec_1.bin"]:
+        err, state = cijoe.run(
+            "python3 -I -c 'import struct,sys; d=open(sys.argv[1],\"rb\").read(); "
+            f"print(struct.unpack_from(\"<I\",d,16)[0])' {FW}/{name}"
+        )
+        mec = state.output().strip().splitlines()[-1] if not err else ""
+        if mec != "2090":
+            log.error(f"{name} ucode_version {mec}, not 2090")
+            return errno.EINVAL
 
     err, _ = cijoe.run(
         f"tmp=$(mktemp) && /opt/rocjitsu/bin/rj-ip-discovery {gpu} $tmp && cmp $tmp {FW}/ip_discovery.bin"
