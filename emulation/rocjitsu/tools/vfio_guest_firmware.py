@@ -190,6 +190,8 @@ def imu_fixture() -> bytes:
 FIXTURES = {
     "gc_12_1_0_imu.bin": imu_fixture,
     "gc_12_1_0_mec.bin": mec_fixture,
+    # Linux 7.4 requests the MEC of a GC 12.1.0 whose rev_id is 0 under this name
+    "gc_12_1_0_mec_1.bin": mec_fixture,
     "gc_12_1_0_rlc_1.bin": rlc_fixture,
     "gc_12_1_0_uni_mes.bin": mes_fixture,
     "sdma_7_1_0.bin": sdma_fixture,
